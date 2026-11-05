@@ -2636,6 +2636,11 @@ const OG = [...new Set(OPEN_G)];
 
 /* ---------- стан ---------- */
 let S = load();
+/* перерахунок старих відповідей за правилами часткового оцінювання */
+let RECALC = false;
+(function(){ try{ Object.keys(S.ans).forEach(id=>{ const m=/^p(\d+)q(\d+)$/.exec(id); if(!m) return; const q=(QUESTIONS[+m[1]]||[])[+m[2]], a=S.ans[id]; if(!q||!a) return;
+  const sc = a.ok ? 1 : ((q.t==="multi"||q.t==="match"||q.t==="order") ? scoreOf(q,a.v,id) : 0);
+  if(a.sc!==sc){ a.sc=sc; RECALC=true; } }); }catch(e){} })();
 function blank(){ return { uid:"u"+Date.now().toString(36)+Math.random().toString(36).slice(2,8), sent:null, name:"", tab:"home", part:0, ans:{}, draft:{}, game:{ first:null, best:null, tries:0 }, open:{}, big:false, tg:{ cls:"", onl:"", last:null, turn:"cls", score:{cls:0,onl:0} } }; }
 function migrate(){ return null; try{ const o = JSON.parse(localStorage.getItem("zhadan-five-v1")); if(!o || !o.ans) return null;
   const PO = PART_META.findIndex(m=>m.s===4), OO = OPEN_G.indexOf(OPEN_G[OPEN_G.length-1]);
@@ -3123,6 +3128,7 @@ async function download(){
   render();
 }
 
+if(RECALC) save(); else syncSoon();
 render();
 </script>
 
