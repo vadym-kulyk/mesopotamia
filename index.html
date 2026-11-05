@@ -167,7 +167,8 @@ select.in.good{ border-color:var(--right); } select.in.miss{ border-color:var(--
 .oi .ar button{ width:36px; height:36px; border:1px solid var(--line); background:var(--surface); border-radius:10px; font-size:14px; }
 .oi .ar button:disabled{ opacity:.3; }
 .fb{ border-radius:var(--r-sm); padding:11px 13px; font-size:14.5px; line-height:1.5; }
-.fb.ok{ background:var(--right-soft); } .fb.bad{ background:var(--wrong-soft); }
+.fb.ok{ background:var(--right-soft); } .fb.bad{ background:var(--wrong-soft); } .fb.part{ background:rgba(247,201,21,.2); }
+.q.part{ border-color:#f7c915; } .q .hint{ margin:2px 0 0; font-size:12.5px; color:var(--muted); line-height:1.4; }
 .fb b{ display:block; margin-bottom:2px; }
 .fb .ca{ margin-top:6px; font-size:14px; }
 .pager{ display:grid; grid-template-columns:1fr 1fr; gap:10px; }
@@ -2673,11 +2674,23 @@ const qid = (p,i) => `p${p}q${i}`;
 const minutes = p => Math.max(1, Math.round(p.join(" ").split(/\s+/).length / 140));
 
 /* ---------- оцінки ---------- */
-function partCorrect(p){ return QUESTIONS[p].filter((_,i)=>S.ans[qid(p,i)]?.ok).length; }
+function qScore(a){ return !a ? 0 : (typeof a.sc==="number" ? a.sc : (a.ok?1:0)); }
+function partCorrect(p){ return Math.round(QUESTIONS[p].reduce((s,_,i)=>s+qScore(S.ans[qid(p,i)]),0)*100)/100; }
+/* Часткове оцінювання з захистом від «обери все» */
+function scoreOf(q,v,id){
+  if(q.t==="multi"){ const sel=v||[], k=q.a.length, n=q.o.length; if(!sel.length||sel.length>=n) return 0;
+    const tp=sel.filter(x=>q.a.includes(x)).length, fp=sel.length-tp;
+    return Math.max(0, Math.round((tp/k - (n>k? fp/(n-k) : 0))*100)/100); }
+  if(q.t==="match"){ const m=v||{}, n=q.l.length, used={}; q.l.forEach((_,li)=>{ if(m[li]!=null) used[m[li]]=(used[m[li]]||0)+1; });
+    const good=q.l.filter((_,li)=>m[li]===li && used[li]===1).length; return Math.round(good/n*100)/100; }
+  if(q.t==="order"){ const o=v||[], n=o.length; let c=0,d=0; for(let x=0;x<n;x++) for(let y=x+1;y<n;y++){ if(o[x]<o[y]) c++; else d++; }
+    return n<2?1:Math.max(0, Math.round((c-d)/(c+d)*100)/100); }
+  return 0;
+}
 function partDone(p){ return QUESTIONS[p].filter((_,i)=>S.ans[qid(p,i)]).length; }
 function mainScore(){ let c=0; QUESTIONS.forEach((qs,p)=>c+=partCorrect(p)); return { c, pct: Math.round(c/TOTAL_Q*1000)/10 }; }
 function storyParts(s){ return PART_META.map((m,i)=>m.s===s?i:-1).filter(i=>i>=0); }
-function storyScore(s){ const ps=storyParts(s); let c=0,n=0,d=0; ps.forEach(p=>{ c+=partCorrect(p); d+=partDone(p); n+=QUESTIONS[p].length; }); return {c,d,n,pct:Math.round(c/n*1000)/10}; }
+function storyScore(s){ const ps=storyParts(s); let c=0,n=0,d=0; ps.forEach(p=>{ c+=partCorrect(p); d+=partDone(p); n+=QUESTIONS[p].length; }); c=Math.round(c*100)/100; return {c,d,n,pct:Math.round(c/n*1000)/10}; }
 function partNo(p){ return storyParts(PART_META[p].s).indexOf(p)+1; }
 function answeredAll(){ return Object.keys(S.ans).length; }
 function openDone(){ return OPEN_QUESTIONS.filter((_,i)=>(S.open[i]||"").trim().length>=OPEN_MIN).length; }
@@ -2711,7 +2724,7 @@ function topUpd(){ const s=PART_META[S.part].s, sc=storyScore(s);
   document.getElementById("topPct").textContent = STORIES[s].name+" "+fmt(sc.pct)+"%";
   const b=document.getElementById("storyPct"); if(b) b.textContent = `«${STORIES[s].name}»: ${fmt(sc.pct)}% з 100`; }
 function storyCards(){
-  return `<div class="sgrid">${STORIES.map((st,s)=>{ const sc=storyScore(s); return `<button class="score sc" type="button" data-go="text" data-part="${storyParts(s)[0]}"><span class="l"><b>«${esc(st.name)}»</b></span><span class="n">${fmt(sc.pct)}%</span><span class="bar"><i style="width:${sc.pct}%"></i></span><span class="l">${sc.c}/${sc.n} правильно</span></button>`; }).join("")}</div>`;
+  return `<div class="sgrid">${STORIES.map((st,s)=>{ const sc=storyScore(s); return `<button class="score sc" type="button" data-go="text" data-part="${storyParts(s)[0]}"><span class="l"><b>«${esc(st.name)}»</b></span><span class="n">${fmt(sc.pct)}%</span><span class="bar"><i style="width:${sc.pct}%"></i></span><span class="l">${fmt(sc.c)}/${sc.n} балів</span></button>`; }).join("")}</div>`;
 }
 function scoreCards(){
   const m = mainScore(), g = S.game, od = openDone();
@@ -2739,9 +2752,9 @@ function vHome(){
   ${scoreCards()}
   <div class="sec-h"><h2>Історії</h2><span class="mono">${answeredAll()}/${TOTAL_Q} відповідей</span></div>
   ${STORIES.map((st,s)=>{ const sc=storyScore(s); return `<section class="story">
-    <div class="story-h"><div><h3>«${esc(st.name)}»</h3><small>${esc(st.sub)}</small></div><span class="pct">${fmt(sc.pct)}%<small>${sc.c}/${sc.n}</small></span></div>
+    <div class="story-h"><div><h3>«${esc(st.name)}»</h3><small>${esc(st.sub)}</small></div><span class="pct">${fmt(sc.pct)}%<small>${fmt(sc.c)}/${sc.n}</small></span></div>
     <div class="plist">${storyParts(s).map((i,k)=>{ const n=QUESTIONS[i].length, d=partDone(i), c=partCorrect(i), all=n>0&&d===n;
-    return `<button class="pitem ${all?"done":""}" type="button" data-go="text" data-part="${i}"><span class="num">${all?"✓":k+1}</span><span><b>${esc(PART_META[i].title)}</b><small>${esc(PART_META[i].theme)} · ≈${minutes(PARTS[i])} хв</small></span><span class="cnt">${n?(d?`${c}/${d}`:`0/${n}`):"читання"}</span></button>`; }).join("")}</div></section>`; }).join("")}`;
+    return `<button class="pitem ${all?"done":""}" type="button" data-go="text" data-part="${i}"><span class="num">${all?"✓":k+1}</span><span><b>${esc(PART_META[i].title)}</b><small>${esc(PART_META[i].theme)} · ≈${minutes(PARTS[i])} хв</small></span><span class="cnt">${n?(d?`${fmt(c)}/${d}`:`0/${n}`):"читання"}</span></button>`; }).join("")}</div></section>`; }).join("")}`;
 }
 function firstOpen(){ for(let p=0;p<PARTS.length;p++) if(partDone(p)<QUESTIONS[p].length) return p; return 0; }
 
@@ -2753,10 +2766,10 @@ function vText(){
   <div class="phead">
     <span class="eyebrow">«${esc(STORIES[meta.s].name)}» · частина ${partNo(p)}/${storyParts(meta.s).length}</span>
     <h2>${esc(meta.title)}</h2>
-    <div class="tags"><span class="tag">${esc(meta.theme)}</span><span class="tag y">≈ ${minutes(PARTS[p])} хв читання</span><span class="tag g">${c}/${d||0} правильно</span><span class="tag" id="storyPct">«${esc(STORIES[meta.s].name)}»: ${fmt(storyScore(meta.s).pct)}% з 100</span></div>
+    <div class="tags"><span class="tag">${esc(meta.theme)}</span><span class="tag y">≈ ${minutes(PARTS[p])} хв читання</span><span class="tag g">${fmt(c)}/${d||0} балів</span><span class="tag" id="storyPct">«${esc(STORIES[meta.s].name)}»: ${fmt(storyScore(meta.s).pct)}% з 100</span></div>
   </div>
   <article class="reading">${PARTS[p].map(t=>`<p class="${t.startsWith("—")?"dlg":""}">${esc(t)}</p>`).join("")}</article>
-  ${QUESTIONS[p].length?`<div class="qhead"><h3>Перевір себе</h3><span class="mono" style="font-size:12px;color:var(--muted)">${d}/${QUESTIONS[p].length} · ${c} правильно</span></div>
+  ${QUESTIONS[p].length?`<div class="qhead"><h3>Перевір себе</h3><span class="mono" style="font-size:12px;color:var(--muted)">${d}/${QUESTIONS[p].length} · ${fmt(c)} балів</span></div>
   ${QUESTIONS[p].map((q,i)=>vQ(q,p,i)).join("")}`:`<div class="panel" style="font-size:14.5px;color:var(--muted)">До цієї частини окремих запитань немає — читай далі. Усього до новели «${esc(STORIES[meta.s].name)}» 10 запитань, вони в частинах ${storyParts(meta.s).filter(i=>QUESTIONS[i].length).map(i=>partNo(i)).join(", ")}.</div>`}
   <div class="pager">
     <button class="btn ghost" type="button" data-go="text" data-part="${Math.max(0,p-1)}" ${p===0?"disabled":""}>← Назад</button>
@@ -2784,13 +2797,14 @@ function vQ(q,p,i){
       let cls = on ? "sel" : "";
       if(locked){ cls = should&&on ? "good" : (!should&&on ? "miss" : (should ? "good" : "")); }
       return `<button class="opt ${cls}" type="button" data-q="${id}" data-tog="${k}" ${locked?"disabled":""}><span class="bx">${on?"✓":locked&&should?"✓":""}</span><span>${esc(q.o[k])}${locked&&should&&!on?' <em style="font-size:12.5px;opacity:.75">(пропущено)</em>':""}</span></button>`; }).join("")}</div>`;
+    if(!locked) body += `<p class="hint">Часткові бали: за кожну правильну відповідь бали додаються, за кожну зайву — знімаються. Якщо позначити все, буде 0.</p>`;
     ready = sel.length>0;
   } else if(q.t==="input"){
     body = `<input class="in" id="in-${id}" data-q="${id}" data-text="1" placeholder="${esc(q.ph||"Твоя відповідь")}" value="${esc(val||"")}" ${locked?"disabled":""} autocomplete="off">`;
     ready = (val||"").trim().length>0;
   } else if(q.t==="match"){
     const v = val||{}, rights = shuffle(q.r.map((_,k)=>k), id+"r");
-    body = `<div class="opts">${q.l.map((l,li)=>{ let cls=""; if(locked) cls = v[li]===li ? "good":"miss";
+    body = `<div class="opts">${q.l.map((l,li)=>{ let cls=""; if(locked){ const dup=Object.values(v).filter(x=>x===v[li]).length>1; cls = v[li]===li&&!dup ? "good":"miss"; }
       return `<div class="mrow"><span class="ml">${esc(l)}</span><select class="in ${cls}" id="sel-${id}-${li}" data-q="${id}" data-ml="${li}" ${locked?"disabled":""}><option value="">— обери —</option>${rights.map(k=>`<option value="${k}" ${v[li]===k?"selected":""}>${esc(q.r[k])}</option>`).join("")}</select></div>`; }).join("")}</div>`;
     ready = q.l.every((_,li)=>v[li]!=null);
   } else if(q.t==="order"){
@@ -2802,6 +2816,7 @@ function vQ(q,p,i){
   let fb = "";
   if(locked){
     let ca = "";
+    const part = !a.ok && qScore(a)>0;
     if(!a.ok){
       if(q.t==="single"||q.t==="device") ca = `Правильно: «${esc(q.o[q.a])}».`;
       if(q.t==="tf") ca = `Правильно: ${q.a?"правда":"неправда"}.`;
@@ -2809,9 +2824,10 @@ function vQ(q,p,i){
       if(q.t==="match") ca = q.l.map((l,k)=>`${esc(l)} → ${esc(q.r[k])}`).join("<br>");
       if(q.t==="order") ca = q.items.map((t,k)=>`${k+1}. ${esc(t)}`).join("<br>");
     }
-    fb = `<div class="fb ${a.ok?"ok":"bad"}"><b>${a.ok?"Правильно.":"Не зовсім."}</b>${esc(q.e)}${ca?`<div class="ca">${ca}</div>`:""}</div>`;
+    if(q.t==="multi"&&!a.ok) ca = "Правильні варіанти позначено ✓ (пропущені — з приміткою)." ;
+    fb = `<div class="fb ${a.ok?"ok":part?"part":"bad"}"><b>${a.ok?"Правильно.":part?`Частково: ${Math.round(qScore(a)*100)}% балів за це запитання.`:"Не зовсім."}</b>${esc(q.e)}${ca?`<div class="ca">${ca}</div>`:""}</div>`;
   }
-  return `<div class="q ${locked?(a.ok?"ok":"bad"):""}" id="card-${id}">
+  return `<div class="q ${locked?(a.ok?"ok":qScore(a)>0?"part":"bad"):""}" id="card-${id}">
     <div class="top2"><span class="no">${partNo(p)}.${i+1}</span><div style="display:grid;gap:3px"><span class="kind">${KIND[q.t]}</span><span class="txt">${esc(q.q)}</span></div></div>
     ${body}
     ${locked ? fb : `<div class="row"><button class="btn sm" type="button" data-check="${id}" ${ready?"":"disabled"}>Перевірити</button></div>`}
@@ -2820,21 +2836,22 @@ function vQ(q,p,i){
 
 function check(id){
   const [p,i] = id.slice(1).split("q").map(Number), q = QUESTIONS[p][i], v = S.draft[id];
-  let ok=false, val=v;
+  let ok=false, val=v, sc=null;
   if(q.t==="single"||q.t==="device") ok = v===q.a;
   else if(q.t==="tf") ok = v===(q.a?0:1);
   else if(q.t==="multi"){ const s=(v||[]).slice().sort(), c=q.a.slice().sort(); ok = s.length===c.length && s.every((x,k)=>x===c[k]); }
   else if(q.t==="input") ok = q.a.some(x=>norm(x)===norm(v));
   else if(q.t==="match") ok = q.l.every((_,k)=>(v||{})[k]===k);
   else if(q.t==="order"){ val = v || orderStart(q.items.length,id); ok = val.every((x,k)=>x===k); }
-  S.ans[id] = { v:val, ok }; delete S.draft[id]; save(); rerender(id);
+  if(q.t==="multi"||q.t==="match"||q.t==="order") sc = ok ? 1 : scoreOf(q,val,id);
+  S.ans[id] = sc==null ? { v:val, ok, sc: ok?1:0 } : { v:val, ok, sc }; delete S.draft[id]; save(); rerender(id);
 }
 function rerender(id){
   const [p,i] = id.slice(1).split("q").map(Number);
   const el = document.getElementById("card-"+id);
   if(el){ el.outerHTML = vQ(QUESTIONS[p][i],p,i); }
   topUpd();
-  const h = document.querySelector(".qhead .mono"); if(h) h.textContent = `${partDone(p)}/${QUESTIONS[p].length} · ${partCorrect(p)} правильно`;
+  const h = document.querySelector(".qhead .mono"); if(h) h.textContent = `${partDone(p)}/${QUESTIONS[p].length} · ${fmt(partCorrect(p))} балів`;
 }
 
 /* ---------- гра «Хто з якої історії?» ---------- */
@@ -3000,7 +3017,7 @@ function vRes(){
     </section>
     <section class="panel">
       <h3 style="font-size:17px">Оцінка за кожну новелу (максимум 100%)</h3>
-      <table class="table"><tbody>${STORIES.map((st,s)=>{ const sc=storyScore(s); return `<tr><td>«${esc(st.name)}»</td><td><b>${fmt(sc.pct)}%</b> · ${sc.c}/${sc.n}${sc.d<sc.n?` · без відповіді ${sc.n-sc.d}`:""}</td></tr>`; }).join("")}</tbody></table>
+      <table class="table"><tbody>${STORIES.map((st,s)=>{ const sc=storyScore(s); return `<tr><td>«${esc(st.name)}»</td><td><b>${fmt(sc.pct)}%</b> · ${fmt(sc.c)}/${sc.n}${sc.d<sc.n?` · без відповіді ${sc.n-sc.d}`:""}</td></tr>`; }).join("")}</tbody></table>
       <p style="margin:0;font-size:13.5px;color:var(--muted)">Кожна новела оцінюється окремо: усі її запитання разом дають 100%.</p>
     </section>
     <section class="panel">
@@ -3034,12 +3051,12 @@ function report(){
   L.push("Сергій Жадан. «Месопотамія»: " + STORIES.map(s=>"«"+s.name+"»").join(", ") + " — звіт учня");
   L.push("Учень/учениця: " + (S.name||"—"));
   L.push("Оцінка за кожну новелу (максимум 100%):");
-  STORIES.forEach((st,s)=>{ const sc=storyScore(s); L.push(`  «${st.name}»: ${fmt(sc.pct)}% (${sc.c}/${sc.n})`); });
+  STORIES.forEach((st,s)=>{ const sc=storyScore(s); L.push(`  «${st.name}»: ${fmt(sc.pct)}% (${fmt(sc.c)}/${sc.n})`); });
   L.push(`Гра «Хто з якої історії?»: перша спроба ${g.first??"—"}%, найкраща ${g.best??"—"}%, спроб ${g.tries}`);
   L.push(`Для допитливих: зараховано ${openDone()}/${OPEN_QUESTIONS.length}`);
   L.push("");
-  QUESTIONS.forEach((qs,p)=>{ if(!qs.length) return; L.push(`== «${STORIES[PART_META[p].s].name}», ${partNo(p)}. ${PART_META[p].title} (${partCorrect(p)}/${qs.length}) ==`);
-    qs.forEach((q,i)=>{ const a=S.ans[qid(p,i)]; L.push(`${partNo(p)}.${i+1} ${a?(a.ok?"[+]":"[-]"):"[ ]"} ${q.q}`); L.push("   " + answerText(q,a)); }); L.push(""); });
+  QUESTIONS.forEach((qs,p)=>{ if(!qs.length) return; L.push(`== «${STORIES[PART_META[p].s].name}», ${partNo(p)}. ${PART_META[p].title} (${fmt(partCorrect(p))}/${qs.length}) ==`);
+    qs.forEach((q,i)=>{ const a=S.ans[qid(p,i)]; L.push(`${partNo(p)}.${i+1} ${a?(a.ok?"[+]":qScore(a)>0?`[~${Math.round(qScore(a)*100)}%]`:"[-]"):"[ ]"} ${q.q}`); L.push("   " + answerText(q,a)); }); L.push(""); });
   L.push("== Для допитливих ==");
   OPEN_QUESTIONS.forEach((q,i)=>{ if(i===0||OPEN_G[i-1]!==OPEN_G[i]) L.push(`-- ${OPEN_G[i]} --`); L.push(`${i+1}. ${q}`); L.push((S.open[i]||"—").trim()); L.push(""); });
   L.push("created by Vadym Kulyk");
