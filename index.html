@@ -238,6 +238,18 @@ textarea.in.small{ min-height:72px; font-size:15px; }
 .foot{ text-align:center; padding:28px 0 6px; font-family:var(--f-mono); font-size:12px; color:var(--muted); letter-spacing:.04em; }
 .foot b{ color:var(--text); font-weight:600; }
 .toast{ position:fixed; left:50%; bottom:calc(90px + env(safe-area-inset-bottom,0px)); transform:translateX(-50%); background:var(--text); color:var(--bg); padding:10px 16px; border-radius:999px; font-size:14px; font-weight:700; z-index:40; }
+/* PIN: підказка перед входом і вікно після першого входу */
+.pinhint{ border-radius:16px; padding:14px 16px; background:linear-gradient(135deg,#f7c915,#99cc00); color:#1e1b26; display:grid; gap:4px; box-shadow:0 10px 26px -14px rgba(153,204,0,.9); }
+.pinhint b{ font-family:var(--f-display); font-size:17px; line-height:1.2; }
+.pinhint span{ font-size:14.5px; line-height:1.45; font-weight:600; }
+.pinmodal{ position:fixed; inset:0; z-index:60; background:rgba(18,16,26,.72); display:grid; place-items:center; padding:16px; }
+.pinmodal .box{ width:min(100%,420px); border-radius:26px; padding:26px 22px; background:linear-gradient(160deg,#f7c915,#99cc00); color:#1e1b26; display:grid; gap:12px; text-align:center; justify-items:center; box-shadow:0 30px 60px -20px rgba(0,0,0,.6); animation:pinpop .35s ease; }
+.pinmodal h2{ font-size:22px; }
+.pinmodal .digits{ display:flex; gap:8px; }
+.pinmodal .digits i{ font-style:normal; width:54px; height:64px; border-radius:14px; background:#fff; display:grid; place-items:center; font-family:var(--f-display); font-weight:800; font-size:34px; box-shadow:inset 0 -3px 0 rgba(0,0,0,.12); }
+.pinmodal p{ margin:0; font-size:15px; line-height:1.5; font-weight:600; }
+.pinmodal .btn{ background:#1e1b26; color:#fff; }
+@keyframes pinpop{ from{ transform:scale(.85); opacity:0; } }
 @media (prefers-reduced-motion: reduce){ *{ transition:none!important; } }
 </style>
 
@@ -2689,7 +2701,7 @@ function vLogin(){
   const names=AUTH.names||[];
   return `<div class="panel" style="gap:10px;background:var(--bg)">
     <b style="font-size:17px">Увійди у свій профіль</b>
-    <span class="tip">Обери своє ім'я зі списку (почни вводити). Якщо тебе там немає — впиши ім'я та прізвище повністю. PIN — 4 цифри: придумай його під час першого входу й запам'ятай.</span>
+    <div class="pinhint"><b>🔑 Уперше входиш? Придумай свій PIN!</b><span>Обери своє ім'я зі списку (або впиши ім'я та прізвище, якщо тебе там немає) і придумай будь-які 4 цифри. Це твій PIN: запиши його в зошит — з ним ти зайдеш у свій профіль з будь-якого пристрою.</span></div>
     <div class="field"><label for="loginName">Ім'я та прізвище</label><input class="in" id="loginName" list="loginNames" autocomplete="off" placeholder="${AUTH.names==null?"Завантажую список…":"Почни вводити або обери"}" value="${esc(AUTH.pick||S.name||"")}"><datalist id="loginNames">${names.map(n=>`<option value="${esc(n)}">`).join("")}</datalist></div>
     <div class="field"><label for="loginPin">PIN (4 цифри)</label><input class="in" id="loginPin" type="password" inputmode="numeric" maxlength="4" autocomplete="off"></div>
     ${AUTH.err?`<p style="margin:0;color:var(--wrong);font-weight:700;font-size:14px">${esc(AUTH.err)}</p>`:""}
@@ -2710,7 +2722,7 @@ async function doLogin(){
   try{
     const j=await api({a:"login", name, pin});
     if(!j.ok) AUTH.err = j.err==="pin" ? "Неправильний PIN. Забув(-ла)? Попроси вчителя скинути PIN." : j.err==="wait" ? "Забагато спроб. Зачекай 10 хвилин." : "Не вдалося увійти. Спробуй ще раз.";
-    else adopt(j, name);
+    else { adopt(j, name); if(j.isNew||j.firstPin) showPin(pin, j.name); }
   }catch(e){ AUTH.err="Немає зв'язку з таблицею. Перевір інтернет і спробуй ще раз."; }
   AUTH.busy=false; render();
 }
@@ -2722,6 +2734,15 @@ function adopt(j, typed){
   S=Object.assign(base, mergeState(base, j.state||{}), { uid:j.key, name:j.name, token:j.token, login:true, sent:null });
   G=null; lastSig=""; AUTH.pick=""; save(); syncNow(false);
   toast(j.isNew ? "Профіль створено" : "Вітаємо, " + j.name + "!");
+}
+function showPin(pin, name){
+  const m=document.createElement("div"); m.className="pinmodal"; m.setAttribute("role","dialog"); m.setAttribute("aria-modal","true");
+  m.innerHTML=`<div class="box"><span style="font-size:40px;line-height:1">🔑</span><h2>${esc(name)}, твій PIN</h2>
+    <div class="digits">${[...pin].map(d=>`<i>${d}</i>`).join("")}</div>
+    <p>Запиши його в зошит або сфотографуй цей екран. З цим PIN ти зайдеш у свій профіль на будь-якому пристрої, і всі твої відповіді будуть на місці.</p>
+    <button class="btn" type="button">Я запам'ятав(-ла) PIN</button></div>`;
+  m.querySelector("button").onclick=()=>m.remove();
+  document.body.appendChild(m); m.querySelector("button").focus();
 }
 function logout(){ syncNow(false); const big=S.big; S=blank(); S.big=big; AUTH={ names:AUTH.names, err:"", busy:false, pick:"" }; G=null; try{ localStorage.setItem(KEY, JSON.stringify(S)); }catch(e){} render(); loadNames(); }
 /* на старті: підтягнути відповіді, зроблені на інших пристроях */

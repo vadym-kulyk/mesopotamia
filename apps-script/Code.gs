@@ -73,10 +73,10 @@ function login_(rawName, pin) {
   if (pr && pr.hash && pr.hash !== h) { cache.put(ck, String(Number(cache.get(ck) || 0) + 1), 600); return { ok: false, err: 'pin' }; }
   const sh = sheet('_Профілі', PROF_HEAD, false);
   const display = resName_(key) || name;
-  let isNew = false;
-  if (!pr) { sh.appendRow([key, display, h, new Date()]); pr = profile_(key); isNew = !resName_(key); }
-  else if (!pr.hash) sh.getRange(pr.row, 3).setValue(h);
-  return { ok: true, key: key, name: pr.name || display, token: h, state: readState_(pr.row), isNew: isNew };
+  let isNew = false, firstPin = false;
+  if (!pr) { sh.appendRow([key, display, h, new Date()]); pr = profile_(key); isNew = !resName_(key); firstPin = true; }
+  else if (!pr.hash) { sh.getRange(pr.row, 3).setValue(h); firstPin = true; }
+  return { ok: true, key: key, name: pr.name || display, token: h, state: readState_(pr.row), isNew: isNew, firstPin: firstPin };
 }
 
 function getState_(key, token) {
