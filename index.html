@@ -2652,13 +2652,13 @@ let saveT; function save(){ clearTimeout(saveT); saveT = setTimeout(()=>{ try{ l
 /* ---------- таблиця вчителя (Google Sheets через Apps Script) ---------- */
 const SHEET_URL = String(window.SHEET_URL||"").trim();
 let syncT, lastSig = "", syncMsg = "";
-function payload(){ return { id:S.uid, name:(S.name||"").trim(), stories:STORIES.map((st,s)=>{ const sc=storyScore(s); return { name:st.name, pct:sc.pct, c:sc.c, n:sc.n }; }),
+function payload(){ return { id:S.uid, name:(S.name||"").trim(), token:S.token||"", state:{ ans:S.ans, open:S.open, game:S.game }, stories:STORIES.map((st,s)=>{ const sc=storyScore(s); return { name:st.name, pct:sc.pct, c:sc.c, n:sc.n }; }),
   game:S.game, openDone:openDone(), answered:answeredAll(),
   open:OPEN_QUESTIONS.map((q,i)=>({ i, g:OPEN_G[i], q, a:(S.open[i]||"").trim() })).filter(o=>o.a) }; }
-function syncSoon(){ if(!SHEET_URL||!(S.name||"").trim()) return; clearTimeout(syncT); syncT=setTimeout(()=>syncNow(false), 15000); }
+function syncSoon(){ if(!SHEET_URL||!S.login) return; clearTimeout(syncT); syncT=setTimeout(()=>syncNow(false), 15000); }
 async function syncNow(manual){
   if(!SHEET_URL) return; clearTimeout(syncT);
-  if(!(S.name||"").trim()){ if(manual) toast("Спочатку впиши ім'я та прізвище"); return; }
+  if(!S.login){ if(manual) toast("Спочатку увійди у свій профіль"); return; }
   const body = JSON.stringify(payload()); if(!manual && body===lastSig) return;
   try{ await fetch(SHEET_URL, { method:"POST", mode:"no-cors", headers:{ "Content-Type":"text/plain;charset=utf-8" }, body });
     lastSig = body; S.sent = Date.now(); try{ localStorage.setItem(KEY, JSON.stringify(S)); }catch(e){}
@@ -2668,6 +2668,70 @@ async function syncNow(manual){
   const m=document.getElementById("syncMsg"); if(m) m.textContent=syncMsg;
 }
 addEventListener("visibilitychange", ()=>{ if(document.visibilityState==="hidden") syncNow(false); });
+
+/* ---------- профіль: вхід за іменем і PIN, відповіді зберігаються в таблиці ---------- */
+let AUTH = { names:null, err:"", busy:false, pick:"" };
+const nkey = s => String(s||"").toLowerCase().replace(/ё/g,"е").replace(/[’ʼ`ʹ‘]/g,"'").replace(/[^a-zа-яіїєґ' ]/gi," ").split(/\s+/).filter(Boolean).sort().join(" ");
+const qsc = a => !a ? -1 : (typeof a.sc==="number" ? a.sc : (a.ok?1:0));
+/* дві копії відповідей однієї людини → одна: з кожного запитання кращий бал, з есе довший текст */
+function mergeState(a, b){
+  a=a||{}; b=b||{};
+  const ans=Object.assign({}, b.ans||{}); Object.keys(a.ans||{}).forEach(k=>{ if(qsc(a.ans[k])>=qsc(ans[k])) ans[k]=a.ans[k]; });
+  const open=Object.assign({}, b.open||{}); Object.keys(a.open||{}).forEach(k=>{ if(String(a.open[k]||"").trim().length>=String(open[k]||"").trim().length) open[k]=a.open[k]; });
+  const ga=a.game||{}, gb=b.game||{}, isN=v=>typeof v==="number"&&isFinite(v), best=Math.max(isN(ga.best)?ga.best:-1, isN(gb.best)?gb.best:-1);
+  return { ans, open, game:{ first:isN(ga.first)?ga.first:(isN(gb.first)?gb.first:null), best:best<0?null:best, tries:Math.max(ga.tries||0, gb.tries||0) } };
+}
+async function api(params){ const r=await fetch(SHEET_URL+"?"+new URLSearchParams(params)); return r.json(); }
+async function loadNames(){ if(!SHEET_URL||S.login) return; try{ const j=await api({a:"names"}); AUTH.names=j.ok?j.names:[]; }catch(e){ AUTH.names=[]; } if(S.tab==="home"||S.tab==="res") render(); }
+function vLogin(){
+  if(!SHEET_URL) return `<div class="field"><label for="nameIn">Ім'я та прізвище</label><input class="in" id="nameIn" autocomplete="name" placeholder="Напр., Марта Коваленко" value="${esc(S.name)}"></div>`;
+  if(S.login) return `<div class="note" style="display:grid;gap:8px"><span>Ти в профілі <b>${esc(S.name)}</b>. Відповіді зберігаються в таблиці вчителя: на будь-якому пристрої увійди під цим іменем і PIN — і побачиш свої результати.</span><div class="row"><button class="btn ghost sm" type="button" id="logoutBtn">Вийти з профілю</button></div></div>`;
+  const names=AUTH.names||[];
+  return `<div class="panel" style="gap:10px;background:var(--bg)">
+    <b style="font-size:17px">Увійди у свій профіль</b>
+    <span class="tip">Обери своє ім'я зі списку (почни вводити). Якщо тебе там немає — впиши ім'я та прізвище повністю. PIN — 4 цифри: придумай його під час першого входу й запам'ятай.</span>
+    <div class="field"><label for="loginName">Ім'я та прізвище</label><input class="in" id="loginName" list="loginNames" autocomplete="off" placeholder="${AUTH.names==null?"Завантажую список…":"Почни вводити або обери"}" value="${esc(AUTH.pick||S.name||"")}"><datalist id="loginNames">${names.map(n=>`<option value="${esc(n)}">`).join("")}</datalist></div>
+    <div class="field"><label for="loginPin">PIN (4 цифри)</label><input class="in" id="loginPin" type="password" inputmode="numeric" maxlength="4" autocomplete="off"></div>
+    ${AUTH.err?`<p style="margin:0;color:var(--wrong);font-weight:700;font-size:14px">${esc(AUTH.err)}</p>`:""}
+    <div class="row"><button class="btn" type="button" id="loginBtn" ${AUTH.busy?"disabled":""}>${AUTH.busy?"Зачекай…":"Увійти"}</button></div>
+  </div>`;
+}
+async function doLogin(){
+  const name=(document.getElementById("loginName").value||"").trim().replace(/\s+/g," "), pin=(document.getElementById("loginPin").value||"").trim();
+  AUTH.pick=name;
+  if(name.length<2){ AUTH.err="Впиши ім'я та прізвище."; return render(); }
+  if(!/^\d{4}$/.test(pin)){ AUTH.err="PIN — це 4 цифри."; return render(); }
+  const known=(AUTH.names||[]).some(n=>nkey(n)===nkey(name));
+  if(!known){
+    if(name.split(" ").length<2){ AUTH.err="Для нового профілю впиши ім'я і прізвище."; return render(); }
+    if(!confirm(`Тебе ще немає у списку. Створити новий профіль «${name}»?\n\nЯкщо ти вже працював(-ла) на сайті, натисни «Скасувати» й обери своє ім'я зі списку.`)) return;
+  }
+  AUTH.busy=true; AUTH.err=""; render();
+  try{
+    const j=await api({a:"login", name, pin});
+    if(!j.ok) AUTH.err = j.err==="pin" ? "Неправильний PIN. Забув(-ла)? Попроси вчителя скинути PIN." : j.err==="wait" ? "Забагато спроб. Зачекай 10 хвилин." : "Не вдалося увійти. Спробуй ще раз.";
+    else adopt(j, name);
+  }catch(e){ AUTH.err="Немає зв'язку з таблицею. Перевір інтернет і спробуй ще раз."; }
+  AUTH.busy=false; render();
+}
+function adopt(j, typed){
+  const local=S, same=nkey(local.name)===nkey(j.name)||nkey(local.name)===nkey(typed);
+  const mine = same || (!(local.name||"").trim() && answeredAll()>0 && confirm("На цьому пристрої вже є відповіді без імені. Це твої? Додати їх до профілю?"));
+  const base=Object.assign(blank(), { big:local.big, tg:local.tg, tab:local.tab, part:local.part });
+  if(mine) Object.assign(base, { ans:local.ans, open:local.open, game:local.game, draft:local.draft });
+  S=Object.assign(base, mergeState(base, j.state||{}), { uid:j.key, name:j.name, token:j.token, login:true, sent:null });
+  G=null; lastSig=""; AUTH.pick=""; save(); syncNow(false);
+  toast(j.isNew ? "Профіль створено" : "Вітаємо, " + j.name + "!");
+}
+function logout(){ syncNow(false); const big=S.big; S=blank(); S.big=big; AUTH={ names:AUTH.names, err:"", busy:false, pick:"" }; G=null; try{ localStorage.setItem(KEY, JSON.stringify(S)); }catch(e){} render(); loadNames(); }
+/* на старті: підтягнути відповіді, зроблені на інших пристроях */
+async function refreshFromSheet(){
+  if(!SHEET_URL||!S.login) return;
+  try{ const j=await api({a:"state", key:S.uid, token:S.token||""});
+    if(j.ok){ Object.assign(S, mergeState(S, j.state||{}), { uid:j.key, name:j.name }); G=null; save(); render(); }
+    else if(j.err==="pin"){ S.login=false; S.token=""; AUTH.err="Вчитель змінив твій PIN або об'єднав профілі. Увійди знову."; save(); render(); loadNames(); }
+  }catch(e){}
+}
 
 /* ---------- утиліти ---------- */
 const esc = s => String(s).replace(/[&<>"']/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -2748,10 +2812,7 @@ function vHome(){
     <h1 style="font-size:clamp(40px,12.5vw,84px)"><span>Межиріччя</span></h1>
     <p class="sub">Дев'ять історій «Месопотамії»: ${STORIES.map(s=>esc(s.name)).join(" · ")}</p>
     <p class="lede">Дев'ять новел поділено на ${PARTS.length} частин. Читай у будь-якому порядку: до кожної новели — 10 складних запитань, розподілених між її частинами, вони перевіряються одразу. За кожну новелу можна набрати <b>100%</b> — кожна оцінюється окремо. Гра й розділ «Глибше» оцінюються окремо, а на вкладці «Разом» є завдання для всього класу.</p>
-    <div class="field">
-      <label for="nameIn">Ім'я та прізвище</label>
-      <input class="in" id="nameIn" autocomplete="name" placeholder="Напр., Марта Коваленко" value="${esc(S.name)}">${SHEET_URL?`<small style="color:var(--muted);font-size:12.5px">Ім'я потрібне, щоб твої результати потрапили в таблицю вчителя.</small>`:""}
-    </div>
+    ${vLogin()}
     <div class="row"><button class="btn" type="button" data-go="text" data-part="${firstOpen()}">${answeredAll()?"Продовжити читання":"Почати читання"} →</button></div>
   </section>
   ${scoreCards()}
@@ -3017,7 +3078,7 @@ function vRes(){
   return `<section class="panel">
       <span class="eyebrow">Підсумок</span>
       <h2 style="font-size:24px">${S.name?esc(S.name):"Ім'я не вказано"}</h2>
-      ${S.name?"":`<div class="field"><label for="nameIn2">Ім'я та прізвище</label><input class="in" id="nameIn2" value=""></div>`}
+      ${S.login||!SHEET_URL&&S.name?"":vLogin()}
       ${scoreCards()}
     </section>
     <section class="panel">
@@ -3027,7 +3088,7 @@ function vRes(){
     </section>
     <section class="panel">
       <h3 style="font-size:17px">Надіслати вчителю</h3>
-      ${SHEET_URL?`<p style="margin:0;font-size:14.5px">Результати автоматично потрапляють у таблицю вчителя, щойно ти вписав(-ла) ім'я. Наприкінці уроку натисни кнопку, щоб надіслати останню версію.</p>
+      ${SHEET_URL?`<p style="margin:0;font-size:14.5px">Результати автоматично потрапляють у таблицю вчителя, коли ти в профілі. Наприкінці уроку натисни кнопку, щоб надіслати останню версію.</p>
       <div class="row"><button class="btn violet" type="button" id="sendBtn">Надіслати в таблицю</button></div>
       <p id="syncMsg" style="margin:0;font-size:13.5px;color:var(--muted)">${esc(syncMsg|| (S.sent?"Востаннє надіслано: "+new Date(S.sent).toLocaleString("uk-UA",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"})+".":"Ще не надіслано."))}</p>`:""}
       <p style="margin:0;font-size:14.5px">У звіті — бали, відповіді на всі запитання, результат гри й тексти розділу «Для допитливих».</p>
@@ -3095,10 +3156,14 @@ document.addEventListener("click", e=>{
     try{ navigator.clipboard.writeText(txt).then(done, fail); }catch(err){ fail(); } return; }
   if(t.id==="dlBtn"){ download(); return; }
   if(t.id==="sendBtn"){ syncNow(true); return; }
+  if(t.id==="loginBtn"){ doLogin(); return; }
+  if(t.id==="logoutBtn"){ if(confirm("Вийти з профілю? Твої відповіді збережені в таблиці — наступного разу просто увійди знову.")) logout(); return; }
 });
 document.addEventListener("input", e=>{
   const t = e.target;
   if(t.id==="nameIn"||t.id==="nameIn2"){ S.name=t.value; save(); return; }
+  if(t.id==="loginName"){ AUTH.pick=t.value; return; }
+  if(t.id==="loginPin"){ t.value=t.value.replace(/\D/g,"").slice(0,4); return; }
   if(t.dataset.tg){ S.tg[t.dataset.tg]=t.value; save(); const b=document.getElementById("pickBtn"); if(b) b.disabled=!(names(S.tg.cls).length+names(S.tg.onl).length); return; }
   if(t.dataset.text){ const id=t.dataset.q; S.draft[id]=t.value; save(); const b=document.querySelector(`[data-check="${id}"]`); if(b) b.disabled=!t.value.trim(); return; }
   if(t.dataset.open!=null){ const i=+t.dataset.open; S.open[i]=t.value; save(); const n=t.value.trim().length, c=document.getElementById("oqc-"+i); c.className="cnt "+(n>=OPEN_MIN?"ok":""); c.textContent=(n>=OPEN_MIN?"✓ зараховано · ":"")+n+" / "+OPEN_MIN+"+ знаків"; return; }
@@ -3108,6 +3173,7 @@ document.addEventListener("change", e=>{
   if(t.dataset.ml!=null){ const id=t.dataset.q, d=Object.assign({}, S.draft[id]||{}); if(t.value==="") delete d[t.dataset.ml]; else d[t.dataset.ml]=+t.value; S.draft[id]=d; save(); const [p,i]=id.slice(1).split("q").map(Number); const b=document.querySelector(`[data-check="${id}"]`); if(b) b.disabled=!QUESTIONS[p][i].l.every((_,k)=>d[k]!=null); }
 });
 document.addEventListener("keydown", e=>{
+  if(e.key==="Enter" && (e.target.id==="loginPin"||e.target.id==="loginName")){ doLogin(); return; }
   if(e.key==="Enter" && e.target.dataset && e.target.dataset.text){ const id=e.target.dataset.q; if((S.draft[id]||"").trim()) check(id); }
 });
 window.addEventListener("scroll", ()=>{ const h=document.documentElement; const p = S.tab==="text" ? Math.min(100, h.scrollTop/Math.max(1,h.scrollHeight-h.clientHeight)*100) : 0; document.getElementById("rbar").style.width=p+"%"; }, { passive:true });
@@ -3130,6 +3196,7 @@ async function download(){
 
 if(RECALC) save(); else syncSoon();
 render();
+loadNames(); refreshFromSheet();
 </script>
 
 </body>
