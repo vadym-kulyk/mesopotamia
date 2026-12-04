@@ -2731,7 +2731,7 @@ function adopt(j, typed){
   const mine = same || (!(local.name||"").trim() && answeredAll()>0 && confirm("На цьому пристрої вже є відповіді без імені. Це твої? Додати їх до профілю?"));
   const base=Object.assign(blank(), { big:local.big, tg:local.tg, tab:local.tab, part:local.part });
   if(mine) Object.assign(base, { ans:local.ans, open:local.open, game:local.game, draft:local.draft });
-  S=Object.assign(base, mergeState(base, j.state||{}), { uid:j.key, name:j.name, token:j.token, login:true, sent:null });
+  S=Object.assign(base, mergeState(base, j.state||{}), { uid:j.key, name:j.name, token:j.token, login:true, sent:null, best:j.best||null });
   G=null; lastSig=""; AUTH.pick=""; save(); syncNow(false);
   toast(j.isNew ? "Профіль створено" : "Вітаємо, " + j.name + "!");
 }
@@ -2749,7 +2749,7 @@ function logout(){ syncNow(false); const big=S.big; S=blank(); S.big=big; AUTH={
 async function refreshFromSheet(){
   if(!SHEET_URL||!S.login) return;
   try{ const j=await api({a:"state", key:S.uid, token:S.token||""});
-    if(j.ok){ Object.assign(S, mergeState(S, j.state||{}), { uid:j.key, name:j.name }); G=null; save(); render(); }
+    if(j.ok){ Object.assign(S, mergeState(S, j.state||{}), { uid:j.key, name:j.name, best:j.best||S.best||null }); G=null; save(); render(); }
     else if(j.err==="pin"){ S.login=false; S.token=""; AUTH.err="Вчитель змінив твій PIN або об'єднав профілі. Увійди знову."; save(); render(); loadNames(); }
   }catch(e){}
 }
@@ -2780,7 +2780,11 @@ function scoreOf(q,v,id){
 function partDone(p){ return QUESTIONS[p].filter((_,i)=>S.ans[qid(p,i)]).length; }
 function mainScore(){ let c=0; QUESTIONS.forEach((qs,p)=>c+=partCorrect(p)); return { c, pct: Math.round(c/TOTAL_Q*1000)/10 }; }
 function storyParts(s){ return PART_META.map((m,i)=>m.s===s?i:-1).filter(i=>i>=0); }
-function storyScore(s){ const ps=storyParts(s); let c=0,n=0,d=0; ps.forEach(p=>{ c+=partCorrect(p); d+=partDone(p); n+=QUESTIONS[p].length; }); c=Math.round(c*100)/100; return {c,d,n,pct:Math.round(c/n*1000)/10}; }
+function storyScore(s){ const ps=storyParts(s); let c=0,n=0,d=0; ps.forEach(p=>{ c+=partCorrect(p); d+=partDone(p); n+=QUESTIONS[p].length; }); c=Math.round(c*100)/100; const pct=Math.round(c/n*1000)/10;
+  /* найкращий результат із таблиці вчителя (інші пристрої, бали, внесені вчителем) — якщо він вищий */
+  const tb=S.login&&Array.isArray(S.best)?Number(S.best[s]):NaN;
+  if(isFinite(tb)&&tb>pct) return {c:Math.round(tb*n)/100,d,n,pct:tb,ext:true};
+  return {c,d,n,pct}; }
 function partNo(p){ return storyParts(PART_META[p].s).indexOf(p)+1; }
 function answeredAll(){ return Object.keys(S.ans).length; }
 function openDone(){ return OPEN_QUESTIONS.filter((_,i)=>(S.open[i]||"").trim().length>=OPEN_MIN).length; }
@@ -3104,7 +3108,7 @@ function vRes(){
     </section>
     <section class="panel">
       <h3 style="font-size:17px">Оцінка за кожну новелу (максимум 100%)</h3>
-      <table class="table"><tbody>${STORIES.map((st,s)=>{ const sc=storyScore(s); return `<tr><td>«${esc(st.name)}»</td><td><b>${fmt(sc.pct)}%</b> · ${fmt(sc.c)}/${sc.n}${sc.d<sc.n?` · без відповіді ${sc.n-sc.d}`:""}</td></tr>`; }).join("")}</tbody></table>
+      <table class="table"><tbody>${STORIES.map((st,s)=>{ const sc=storyScore(s); return `<tr><td>«${esc(st.name)}»</td><td><b>${fmt(sc.pct)}%</b> · ${fmt(sc.c)}/${sc.n}${sc.ext?` · <span style="color:var(--violet-ink)">із таблиці вчителя</span>`:(sc.d<sc.n?` · без відповіді ${sc.n-sc.d}`:"")}</td></tr>`; }).join("")}</tbody></table>
       <p style="margin:0;font-size:13.5px;color:var(--muted)">Кожна новела оцінюється окремо: усі її запитання разом дають 100%.</p>
     </section>
     <section class="panel">

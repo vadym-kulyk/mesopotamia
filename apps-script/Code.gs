@@ -76,13 +76,13 @@ function login_(rawName, pin) {
   let isNew = false, firstPin = false;
   if (!pr) { sh.appendRow([key, display, h, new Date()]); pr = profile_(key); isNew = !resName_(key); firstPin = true; }
   else if (!pr.hash) { sh.getRange(pr.row, 3).setValue(h); firstPin = true; }
-  return { ok: true, key: key, name: pr.name || display, token: h, state: readState_(pr.row), isNew: isNew, firstPin: firstPin };
+  return { ok: true, key: key, name: pr.name || display, token: h, state: readState_(pr.row), isNew: isNew, firstPin: firstPin, best: best_(key) };
 }
 
 function getState_(key, token) {
   const pr = profile_(resolve_(String(key || '')));
   if (!pr || !pr.hash || pr.hash !== token) return { ok: false, err: 'pin' };
-  return { ok: true, key: pr.key, name: pr.name, state: readState_(pr.row) };
+  return { ok: true, key: pr.key, name: pr.name, state: readState_(pr.row), best: best_(pr.key) };
 }
 
 function profile_(key) {
@@ -157,6 +157,20 @@ function listNames_() {
   const pr = sheet('_Профілі', PROF_HEAD, false), m = pr.getLastRow();
   if (m > 1) pr.getRange(2, 1, m - 1, 2).getValues().forEach(r => add(String(r[0]), String(r[1])));
   return out.sort((a, b) => a.localeCompare(b, 'uk'));
+}
+
+/** Найкращі відсотки учня за новели з «Результатів» — їх сайт показує учневі. */
+function best_(key) {
+  const sh = sheet('Результати', RES_HEAD, true), n = sh.getLastRow();
+  if (n < 2) return null;
+  const v = sh.getRange(2, 1, n - 1, 3 + STORIES.length).getValues();
+  let best = null;
+  v.forEach(r => {
+    if (String(r[0]) !== key && resolve_(nkey_(r[2])) !== key) return;
+    const row = r.slice(3).map(x => isNum(x) ? x : 0);
+    best = best ? best.map((x, i) => Math.max(x, row[i])) : row;
+  });
+  return best;
 }
 
 function resName_(key) {
