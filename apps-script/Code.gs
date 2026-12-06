@@ -16,6 +16,8 @@ const ESSAY_HEAD = ['Ключ', 'Оновлено', 'Учень', 'Новела 
 const PROF_HEAD = ['Ключ', 'Учень', 'PIN-хеш', 'Оновлено', 'Стан (службове)'];
 const ALIAS_HEAD = ['Приєднаний ключ', 'Основний ключ', 'Коли'];
 const CHUNK = 45000;
+const CODE_VER = '2026-12-06.2'; // версія коду: міняється з кожним оновленням
+const SELF_SRC = 'https://raw.githubusercontent.com/vadym-kulyk/mesopotamia/main/apps-script/Code.gs';
 const NUM_FROM = 4; // перший стовпчик із числами в «Результатах» (D)
 
 /* ---------- веб-застосунок ---------- */
@@ -25,6 +27,8 @@ function doGet(e) {
     if (p.a === 'names') return json_({ ok: true, names: listNames_() });
     if (p.a === 'login') return json_(withLock_(() => login_(p.name, p.pin)));
     if (p.a === 'state') return json_(getState_(p.key, p.token));
+    if (p.a === 'ver') return json_({ ok: true, ver: CODE_VER });
+    if (p.a === 'update') return json_(withLock_(() => selfUpdate_()));
     return out('Таблиця «Месопотамія» готова приймати результати.');
   } catch (err) {
     return json_({ ok: false, err: String(err && err.message || err) });
@@ -216,6 +220,8 @@ function onOpen() {
     .addItem('Об\'єднати однакові імена', 'mergeDuplicates')
     .addItem('Об\'єднати двох учнів…', 'mergeTwo')
     .addItem('Скинути PIN учня…', 'resetPin')
+    .addSeparator()
+    .addItem('Оновити код із GitHub', 'selfUpdate')
     .addToUi();
 }
 
@@ -365,4 +371,44 @@ function setup() {
   sheet('Есе', ESSAY_HEAD, false);
   sheet('_Профілі', PROF_HEAD, false);
   withLock_(() => mergeDuplicates_());
+}
+
+/* ---------- самооновлення з GitHub ----------
+ * Бере Code.gs з гілки main репозиторію сайту, записує його в цей проєкт, створює нову версію
+ * й переводить на неї веб-застосунок (адреса /exec та сама). Викликається адресою …/exec?a=update
+ * або з меню «📚 Месопотамія → Оновити код із GitHub». Потрібен увімкнений Apps Script API:
+ * https://script.google.com/home/usersettings. Код береться лише з цього репозиторію. */
+function selfUpdate() {
+  const r = selfUpdate_();
+  const msg = r.changed ? 'Код оновлено до версії ' + r.ver + '.' : 'Код уже найновіший (' + CODE_VER + ').';
+  try { SpreadsheetApp.getUi().alert(msg); } catch (e) {}
+  return msg;
+}
+function selfUpdate_() {
+  const cache = CacheService.getScriptCache();
+  if (cache.get('selfUpdate')) return { ok: false, err: 'wait' };
+  cache.put('selfUpdate', '1', 60);
+  const id = ScriptApp.getScriptId(), base = 'https://script.googleapis.com/v1/projects/' + id;
+  const call = (method, path, body) => {
+    const o = { method: method, headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true };
+    if (body) { o.contentType = 'application/json'; o.payload = JSON.stringify(body); }
+    const res = UrlFetchApp.fetch(base + path, o), j = JSON.parse(res.getContentText() || '{}');
+    if (res.getResponseCode() >= 300) throw new Error('Apps Script API ' + res.getResponseCode() + ': ' + ((j.error && j.error.message) || ''));
+    return j;
+  };
+  const src = UrlFetchApp.fetch(SELF_SRC + '?t=' + Date.now()).getContentText();
+  const ver = (/const CODE_VER = '([^']+)'/.exec(src) || [])[1];
+  if (!ver || src.indexOf('function doPost') < 0) throw new Error('GitHub повернув не той файл');
+  const files = call('get', '/content').files.map(f => ({ name: f.name, type: f.type, source: f.source }));
+  const js = files.filter(f => f.type === 'SERVER_JS'), code = js.length === 1 ? js[0] : js.filter(f => f.name === 'Code')[0];
+  if (!code) throw new Error('Не знайшов файл коду в проєкті');
+  if (code.source === src) return { ok: true, changed: false, ver: CODE_VER };
+  code.source = src;
+  call('put', '/content', { files: files });
+  const v = call('post', '/versions', { description: 'GitHub ' + ver });
+  const deps = (call('get', '/deployments').deployments || []).filter(d =>
+    d.deploymentConfig && d.deploymentConfig.versionNumber && (d.entryPoints || []).some(e => e.entryPointType === 'WEB_APP'));
+  deps.forEach(d => call('put', '/deployments/' + d.deploymentId, { deploymentConfig: {
+    scriptId: id, versionNumber: v.versionNumber, manifestFileName: 'appsscript', description: 'GitHub ' + ver } }));
+  return { ok: true, changed: true, ver: ver, version: v.versionNumber, deployments: deps.length };
 }
