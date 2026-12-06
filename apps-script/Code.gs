@@ -103,7 +103,7 @@ function readState_(row) {
 
 function writeState_(row, state, now) {
   const sh = sheet('_Профілі', PROF_HEAD, false);
-  const keep = { ans: state.ans || {}, open: state.open || {}, game: state.game || {} };
+  const keep = { ans: state.ans || {}, open: state.open || {}, game: state.game || {}, att: state.att || {} };
   const txt = JSON.stringify(keep), parts = [];
   for (let i = 0; i < txt.length; i += CHUNK) parts.push(txt.slice(i, i + CHUNK));
   const w = Math.max(sh.getLastColumn() - 4, parts.length);
@@ -128,7 +128,9 @@ function mergeState_(a, b) {
   Object.keys(a.open || {}).forEach(k => { if (String(a.open[k] || '').trim().length >= String(open[k] || '').trim().length) open[k] = a.open[k]; });
   const ga = a.game || {}, gb = b.game || {};
   const best = Math.max(isNum(ga.best) ? ga.best : -1, isNum(gb.best) ? gb.best : -1);
-  return { ans: ans, open: open, game: { first: isNum(ga.first) ? ga.first : (isNum(gb.first) ? gb.first : null), best: best < 0 ? null : best, tries: Math.max(ga.tries || 0, gb.tries || 0) } };
+  const att = Object.assign({}, b.att || {});
+  Object.keys(a.att || {}).forEach(k => { att[k] = Math.max(att[k] || 0, a.att[k] || 0); });
+  return { ans: ans, open: open, att: att, game: { first: isNum(ga.first) ? ga.first : (isNum(gb.first) ? gb.first : null), best: best < 0 ? null : best, tries: Math.max(ga.tries || 0, gb.tries || 0) } };
 }
 function isNum(v) { return typeof v === 'number' && isFinite(v); }
 
