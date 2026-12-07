@@ -16,7 +16,7 @@ const ESSAY_HEAD = ['Ключ', 'Оновлено', 'Учень', 'Новела 
 const PROF_HEAD = ['Ключ', 'Учень', 'PIN-хеш', 'Оновлено', 'Стан (службове)'];
 const ALIAS_HEAD = ['Приєднаний ключ', 'Основний ключ', 'Коли'];
 const CHUNK = 45000;
-const CODE_VER = '2026-12-06.2'; // версія коду: міняється з кожним оновленням
+const CODE_VER = '2026-12-07.1'; // версія коду: міняється з кожним оновленням
 const SELF_SRC = 'https://raw.githubusercontent.com/vadym-kulyk/mesopotamia/main/apps-script/Code.gs';
 const NUM_FROM = 4; // перший стовпчик із числами в «Результатах» (D)
 
